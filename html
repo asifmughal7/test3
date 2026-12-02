@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="ur" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AJ Image Reader Test</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Cairo', sans-serif; background: #0f172a; color: #f8fafc; }
+    </style>
+</head>
+<body class="min-h-screen p-4 flex flex-col items-center justify-start">
+
+    <div class="w-full max-w-md bg-slate-900 border border-slate-700 rounded-3xl p-5 shadow-2xl space-y-4">
+        <div class="text-center border-b border-slate-800 pb-3">
+            <h1 class="text-xl font-extrabold text-amber-400">AJ تصویر ریڈر (ٹیسٹ)</h1>
+            <p class="text-xs text-slate-400 mt-1">کیمرہ یا گیلری سے پرنٹڈ شیٹ کی صاف تصویر منتخب کریں</p>
+        </div>
+
+        <!-- تصویر اپلوڈ / کیمرہ بٹن -->
+        <label class="block w-full py-3.5 px-4 rounded-2xl bg-blue-600 hover:bg-blue-700 active:scale-[0.98] text-white font-extrabold text-center cursor-pointer shadow-lg transition">
+            📷 تصویر منتخب کریں یا فوٹو کھینچیں
+            <input type="file" id="imgInput" accept="image/*" class="hidden">
+        </label>
+
+        <!-- تصویر کا پریویو -->
+        <div id="previewBox" class="hidden rounded-2xl overflow-hidden border border-slate-700 bg-slate-950">
+            <img id="previewImg" class="w-full max-h-60 object-contain mx-auto" alt="Preview">
+        </div>
+
+        <!-- پروگریس بار -->
+        <div id="statusBox" class="hidden bg-slate-800 rounded-2xl p-3 space-y-2 border border-slate-700">
+            <div class="flex justify-between text-xs font-bold">
+                <span id="statusText" class="text-amber-300">تصویر پڑھی جا رہی ہے...</span>
+                <span id="statusPct" class="text-emerald-400">0%</span>
+            </div>
+            <div class="w-full bg-slate-700 rounded-full h-2.5 overflow-hidden">
+                <div id="progressBar" class="bg-emerald-500 h-2.5 rounded-full transition-all" style="width: 0%"></div>
+            </div>
+        </div>
+
+        <!-- نکلنے والا ڈیٹا -->
+        <div id="resultBox" class="hidden space-y-3">
+            <div class="bg-slate-800/80 border border-emerald-500/40 rounded-2xl p-3 space-y-2">
+                <h2 class="text-sm font-extrabold text-emerald-400">خودکار پہچانا گیا ڈیٹا:</h2>
+                <div class="grid grid-cols-2 gap-2 text-xs">
+                    <div class="bg-slate-900 p-2 rounded-xl border border-slate-700">
+                        <span class="text-slate-400 block">فائل / آرڈر نمبر:</span>
+                        <strong id="outFile" class="text-amber-300 text-sm">-</strong>
+                    </div>
+                    <div class="bg-slate-900 p-2 rounded-xl border border-slate-700">
+                        <span class="text-slate-400 block">رنگ (Color):</span>
+                        <strong id="outColor" class="text-amber-300 text-sm">-</strong>
+                    </div>
+                </div>
+            </div>
+
+            <div class="space-y-1">
+                <div class="flex justify-between items-center">
+                    <label class="text-xs font-bold text-slate-300">تصویر سے پڑھا گیا مکمل متن:</label>
+                    <button type="button" onclick="copyText()" class="text-xs bg-slate-800 hover:bg-slate-700 text-amber-300 px-2.5 py-1 rounded-lg font-bold">کاپی کریں</button>
+                </div>
+                <textarea id="rawText" rows="7" dir="auto" class="w-full rounded-2xl bg-slate-950 border border-slate-700 p-3 text-xs text-slate-200 outline-none"></textarea>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const imgInput = document.getElementById('imgInput');
+        const previewBox = document.getElementById('previewBox');
+        const previewImg = document.getElementById('previewImg');
+        const statusBox = document.getElementById('statusBox');
+        const statusText = document.getElementById('statusText');
+        const statusPct = document.getElementById('statusPct');
+        const progressBar = document.getElementById('progressBar');
+        const resultBox = document.getElementById('resultBox');
+        const rawText = document.getElementById('rawText');
+
+        imgInput.addEventListener('change', async (e) => {
+            const file = e.target.files[0];
+            if (!file) return;
+
+            previewImg.src = URL.createObjectURL(file);
+            previewBox.classList.remove('hidden');
+            resultBox.classList.add('hidden');
+            statusBox.classList.remove('hidden');
+            progressBar.style.width = '5%';
+            statusPct.textContent = '5%';
+            statusText.textContent = 'تیاری ہو رہی ہے (پہلی بار تھوڑا وقت لگے گا)...';
+
+            try {
+                const worker = await Tesseract.createWorker(['ara', 'eng'], 1, {
+                    logger: m => {
+                        if (m.status === 'recognizing text') {
+                            const pct = Math.round(m.progress * 100);
+                            progressBar.style.width = pct + '%';
+                            statusPct.textContent = pct + '%';
+                            statusText.textContent = 'تحریر پڑھی جا رہی ہے...';
+                        }
+                    }
+                });
+
+                const { data: { text } } = await worker.recognize(file);
+                await worker.terminate();
+
+                rawText.value = text.trim() || 'کوئی واضح متن نہیں مل سکا';
+                extractQuickFields(text);
+
+                statusText.textContent = 'مکمل ہو گیا!';
+                progressBar.style.width = '100%';
+                statusPct.textContent = '100%';
+                resultBox.classList.remove('hidden');
+            } catch (err) {
+                statusText.textContent = 'خرابی: ' + err.message;
+            }
+        });
+
+        function extractQuickFields(text) {
+            const fileMatch = text.match(/(?:ملف|رقم الطلب|الطلب|File)\s*[:\-]?\s*(\d{4,12})/i) || text.match(/\b(1\d{4}|25\d{6,9})\b/);
+            document.getElementById('outFile').textContent = fileMatch ? fileMatch[1] : 'نہیں ملا';
+
+            const colorMatch = text.match(/\b([A-Z]\d{2,4})\b/i);
+            document.getElementById('outColor').textContent = colorMatch ? colorMatch[1].toUpperCase() : 'نہیں ملا';
+        }
+
+        function copyText() {
+            rawText.select();
+            document.execCommand('copy');
+            alert('متن کاپی ہو گیا!');
+        }
+    </script>
+</body>
+</html>
